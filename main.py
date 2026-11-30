@@ -57,13 +57,19 @@ from pydantic import BaseModel, Field, ValidationError
 # ---------------------------------------------------------------------
 # TODO 1-1: host / port / user / password / database("fastapi_db") / charset / cursorclass
 DB_CONFIG = {
-    # 여기에 작성
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "root",
+    "password": "mysql1234",
+    "database": "fastapi_db1",
+    "charset": "utf8mb4",
+    "cursorclass": pymysql.cursors.DictCursor,
 }
 
 
 def get_connection():
     # TODO 1-2: pymysql.connect(**DB_CONFIG) 반환
-    pass
+    return pymysql.connect(**DB_CONFIG)
 
 
 # ---------------------------------------------------------------------
@@ -79,6 +85,15 @@ def get_connection():
 #   created_at  DATETIME        DEFAULT CURRENT_TIMESTAMP
 #   updated_at  DATETIME        DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 CREATE_PRODUCT_TABLE = """
+    CREATE TABLE IF NOT EXISTS product (
+        id          INT AUTO_INCREMENT PRIMARY KEY,
+        code        VARCHAR(7)   NOT NULL UNIQUE,
+        name        VARCHAR(100) NOT NULL,
+        price       INT          NOT NULL,
+        stock       INT          NOT NULL DEFAULT 0,
+        created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    );
 """
 
 
@@ -86,8 +101,20 @@ def init_db():
     # TODO 2-2: 회원 관리 v1의 init_db()와 같은 방식
     #   ① database를 뺀 설정으로 접속 → CREATE DATABASE IF NOT EXISTS fastapi_db ... → commit
     #   ② get_connection()으로 접속 → CREATE_PRODUCT_TABLE 실행 → commit
-    pass
+    
+    config = {k: v for k, v in DB_CONFIG.items() if k != "database"}
 
+    with pymysql.connect(**config) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"CREATE DATABASE IF NOT EXISTS {DB_CONFIG['database']} "
+                "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        conn.commit()
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(CREATE_PRODUCT_TABLE)
+        conn.commit()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -112,7 +139,7 @@ LOW_STOCK = 10   # 이 수량 미만이면 "부족"
 def format_won(value: int) -> str:
     # TODO 3-1: 1500 → "1,500원"
     #   f-string의 천 단위 콤마 서식 :,  →  f"{value:,}원"
-    pass
+    return format_won(f"{value:,}원")
 
 
 def stock_status(stock: int) -> str:
@@ -120,8 +147,11 @@ def stock_status(stock: int) -> str:
     #   stock <= 0          → "품절"
     #   stock < LOW_STOCK   → "부족"
     #   그 외               → "정상"
-    pass
-
+    if stock <= 0 :
+        return "품절" 
+    if stock < LOW_STOCK:
+        return "부족" 
+    return "정상" 
 
 # 템플릿에서 {{ p.price|won }}, {{ p.stock|stock_status }} 로 사용 (완성본 제공)
 templates.env.filters["won"] = format_won
@@ -134,7 +164,7 @@ templates.env.filters["stock_status"] = stock_status
 # TODO 4-0: 상품 코드 정규식 — 영문 대문자 2자 + 하이픈 + 숫자 4자리 (예: KB-0001)
 #   [A-Z]{2} : 대문자 2개    -  : 하이픈 그대로    \d{4} : 숫자 4개
 #   ^ 시작, $ 끝을 꼭 붙이세요. 하이픈(-) 빠뜨리지 않기!
-CODE_PATTERN = r""
+CODE_PATTERN = r"^[A-Z]{2}-\d{4}$"
 
 
 class ProductCreate(BaseModel):
@@ -144,22 +174,30 @@ class ProductCreate(BaseModel):
     #   price : int, 필수, 0 ~ 10,000,000              Field(..., ge=0, le=10_000_000)
     #   stock : int, 선택(기본값 0), 0 ~ 100,000        Field(0, ge=0, le=100_000)
     #           ※ Field의 첫 번째 값이 ... 이면 필수, 0 이면 기본값 0
-    pass
-
+    code  : str = Field(..., pattern=CODE_PATTERN)
+    name  : str = Field(..., min_length=1, max_length=100) 
+    price : int = Field(..., ge=0, le=10_000_000)
+    stock : int = Field(0, ge=0, le=100_000)
 
 class ProductOut(BaseModel):
     # TODO 4-2: 응답 모델 — id, code, name, price, stock (int/str), created_at, updated_at (datetime)
-    pass
+    id : int
+    code : str
+    name : str
+    price : int
+    stock: int | str
+    created_at : datetime
+    updated_at : datetime
 
 
 class PriceUpdate(BaseModel):
     # TODO 4-3: price — int, 필수, 0 ~ 10,000,000
-    pass
+    price : int = Field(..., ge= 0, le=10000000 )
 
 
 class StockChange(BaseModel):
     # TODO 4-4: quantity — int, 필수, 1 ~ 10,000   (입고·출고 공통)
-    pass
+    quantity : int = Field(..., ge=0, le=100000)
 
 
 # ---------------------------------------------------------------------
